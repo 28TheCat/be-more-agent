@@ -164,6 +164,7 @@ class BotStates:
     ERROR = "error"           
     CAPTURING = "capturing" 
     WARMUP = "warmup"       
+    KEYBOARD_INPUT = "keyboard_input"       
 
 # --- SYSTEM PROMPT ---
 BASE_SYSTEM_PROMPT = """You are a helpful robot assistant running on a Raspberry Pi.
@@ -216,6 +217,7 @@ class BotGUI:
         # Inputs
         master.bind('<Return>', self.handle_ptt_toggle)
         master.bind('<space>', self.handle_speaking_interrupt)
+        master.bind('<Control-w>', self.toggle_text_input_mode)
         atexit.register(self.safe_exit)
         
         # State
@@ -267,13 +269,18 @@ class BotGUI:
         self.overlay_label = tk.Label(master, bg='black')
         self.overlay_label.bind('<Button-1>', self.toggle_hud_visibility)
         
-        self.response_text = tk.Text(master, height=6, width=60, wrap=tk.WORD, 
+        self.response_text = tk.Text(master, wrap=tk.WORD, 
                                      state=tk.DISABLED, bg="#ffffff", fg="#000000", font=('Arial', 12)) 
+        
+        self.input_text = ttk.Entry(master, width=60, font=('Arial', 12))
+        self.input_text.bind('<Return>', self.handle_text_input)
+        self.input_text.place_forget()
         
         self.status_var = tk.StringVar(value="Initializing...")
         self.status_label = ttk.Label(master, textvariable=self.status_var, background="#2e2e2e", foreground="white")
         
         self.exit_button = ttk.Button(master, text="Exit & Save", command=self.safe_exit)
+        self.text_input_button = ttk.Button(master, text="Text Input", command=self.toggle_text_input_mode)
 
         self.load_animations()
         self.update_animation() 
@@ -329,10 +336,14 @@ class BotGUI:
                 self.response_text.place_forget()
                 self.status_label.place_forget()
                 self.exit_button.place_forget()
+                self.text_input_button.place_forget()
+                if self.input_text.winfo_ismapped():
+                    self.input_text.place_forget()
             else:
-                self.response_text.place(relx=0.5, rely=0.82, anchor=tk.S)
+                self.response_text.place(relx=0.5, rely=0.82, anchor=tk.S, relwidth=0.7, relheight=0.15)
                 self.status_label.place(relx=0.5, rely=1.0, anchor=tk.S, relwidth=1)
-                self.exit_button.place(x=10, y=10)
+                self.exit_button.place(relx=0.02, rely=0.02, anchor=tk.NW)
+                self.text_input_button.place(relx=0.02, rely=0.08, anchor=tk.NW)
         except tk.TclError: pass
 
     def handle_ptt_toggle(self, event=None):
@@ -349,6 +360,24 @@ class BotGUI:
                 print("[PTT] Toggle ON", flush=True)
                 self.recording_active.set() 
                 self.ptt_event.set()
+    
+    def toggle_text_input_mode(self, event=None):
+        if self.input_text.winfo_ismapped():
+            self.input_text.place_forget()
+            self.set_state(BotStates.IDLE, "Waiting... (Press Ctrl+W for text input)")
+        else:
+            self.input_text.place(relx=0.5, rely=0.95, anchor=tk.S)
+            self.input_text.focus()
+            self.set_state(BotStates.KEYBOARD_INPUT, "Type your message and press Enter")
+    
+    def handle_text_input(self, event=None):
+        text = self.input_text.get().strip()
+        if text:
+            self.append_to_text(f"YOU: {text}")
+            self.input_text.delete(0, tk.END)
+            self.input_text.place_forget()
+            self.set_state(BotStates.THINKING, "Thinking...")
+            self.chat_and_respond(text, img_path=None)
 
     def handle_speaking_interrupt(self, event=None):
         if self.current_state == BotStates.SPEAKING or self.current_state == BotStates.THINKING:
@@ -563,7 +592,7 @@ class BotGUI:
         print("Models loaded.", flush=True)
 
     def detect_wake_word_or_ptt(self):
-        self.set_state(BotStates.IDLE, "Waiting...")
+        self.set_state(BotStates.IDLE, "Waiting... (Press Ctrl+W for text input)")
         self.ptt_event.clear()
         
         if self.oww_model: self.oww_model.reset()
